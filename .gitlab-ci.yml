@@ -1,0 +1,140 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  GitLab CI/CD — LambdaTest HyperExecute Mobile Automation Pipeline
+#
+#  Stages:
+#    1. validate  — TypeScript type-check
+#    2. test      — HyperExecute distributed execution (Android + iOS)
+#
+#  Required GitLab CI/CD Variables (Settings > CI/CD > Variables):
+#    • LT_USERNAME    — LambdaTest account username
+#    • LT_ACCESS_KEY  — LambdaTest access key
+#
+#  These variables are marked as Protected+Masked in GitLab — never committed.
+# ─────────────────────────────────────────────────────────────────────────────
+
+image: ubuntu:22.04
+
+variables:
+  NODE_VERSION: "20"
+  PLATFORM: android  # Override per job or via CI/CD variable injection
+
+stages:
+  - validate
+  - test
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Cache Configuration — shared across all jobs
+# ─────────────────────────────────────────────────────────────────────────────
+.node_cache: &node_cache
+  cache:
+    key:
+      files:
+        - package-lock.json
+    paths:
+      - node_modules/
+    policy: pull-push
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Common setup script shared via YAML anchors
+# ─────────────────────────────────────────────────────────────────────────────
+.setup_node: &setup_node
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq curl wget
+    - curl -fsSL https://deb.nodesource.com/setup_${NODE_VERSION}.x | bash -
+    - apt-get install -y nodejs
+    - node --version
+    - npm --version
+    - npm ci --legacy-peer-deps
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Stage 1: TypeScript Validation
+# ─────────────────────────────────────────────────────────────────────────────
+typescript-check:
+  stage: validate
+  <<: *node_cache
+  <<: *setup_node
+  script:
+    - echo "Running TypeScript type-check..."
+    - npx tsc --noEmit
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Stage 2a: HyperExecute — Android
+# ─────────────────────────────────────────────────────────────────────────────
+hyperexecute-android:
+  stage: test
+  needs: [typescript-check]
+  <<: *node_cache
+  <<: *setup_node
+  variables:
+    PLATFORM: android
+  script:
+    - echo "Downloading HyperExecute CLI..."
+    - wget -q https://downloads.lambdatest.com/hyperexecute/linux/hyperexecute -O hyperexecute
+    - chmod +x hyperexecute
+    - echo "Triggering HyperExecute for Android..."
+    - >
+      ./hyperexecute
+      --user "$LT_USERNAME"
+      --key  "$LT_ACCESS_KEY"
+      --config hyperexecute.yaml
+      --vars "PLATFORM=android"
+  artifacts:
+    when: always
+    paths:
+      - allure-results/
+      - lambdatest.log
+    expire_in: 14 days
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Stage 2b: HyperExecute — iOS
+# ─────────────────────────────────────────────────────────────────────────────
+hyperexecute-ios:
+  stage: test
+  needs: [typescript-check]
+  <<: *node_cache
+  <<: *setup_node
+  variables:
+    PLATFORM: ios
+  script:
+    - echo "Downloading HyperExecute CLI..."
+    - wget -q https://downloads.lambdatest.com/hyperexecute/linux/hyperexecute -O hyperexecute
+    - chmod +x hyperexecute
+    - echo "Triggering HyperExecute for iOS..."
+    - >
+      ./hyperexecute
+      --user "$LT_USERNAME"
+      --key  "$LT_ACCESS_KEY"
+      --config hyperexecute.yaml
+      --vars "PLATFORM=ios"
+  artifacts:
+    when: always
+    paths:
+      - allure-results/
+      - lambdatest.log
+    expire_in: 14 days
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+    # iOS runs only on main to conserve LambdaTest credits on feature branches
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Allure Report (Optional — requires allure-commandline in image)
+# ─────────────────────────────────────────────────────────────────────────────
+# generate-allure-report:
+#   stage: report
+#   needs: [hyperexecute-android]
+#   script:
+#     - npx allure generate allure-results --clean -o allure-report
+#   artifacts:
+#     paths:
+#       - allure-report/
+#     expire_in: 30 days
+#   pages:
+#     publish: allure-report

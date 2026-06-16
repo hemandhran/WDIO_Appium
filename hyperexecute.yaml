@@ -1,0 +1,98 @@
+version: 0.1
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  HyperExecute Orchestration YAML
+#  Docs: https://www.lambdatest.com/support/docs/deep-dive-into-hyperexecute-yaml/
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Execution environment
+runson: linux
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Auto-split: HyperExecute intelligently distributes test files
+#  across concurrency slots
+# ─────────────────────────────────────────────────────────────────────────────
+autosplit: true
+concurrency: 2
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Retry Configuration
+# ─────────────────────────────────────────────────────────────────────────────
+retryOnFailure: true
+maxRetries: 1
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Dependency Cache
+#  Invalidates when package-lock.json changes
+# ─────────────────────────────────────────────────────────────────────────────
+cacheKey: '{{ checksum "package-lock.json" }}'
+cacheDirectories:
+  - node_modules
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Pre-steps: run before test discovery & execution
+# ─────────────────────────────────────────────────────────────────────────────
+pre:
+  - npm install --legacy-peer-deps
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Test Discovery
+#  HyperExecute scans for test spec files and distributes them
+# ─────────────────────────────────────────────────────────────────────────────
+testDiscovery:
+  type: raw
+  mode: static
+  command: grep -rn "describe(" test/specs --include="*.spec.ts" -l
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Test Execution Command
+#  $test is replaced by HyperExecute with each discovered test file path
+# ─────────────────────────────────────────────────────────────────────────────
+testRunnerCommand: npx wdio run ./config/wdio.testmu.conf.ts --spec $test
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Environment Variables
+#  Secrets are injected via HyperExecute dashboard — NOT committed to repo
+# ─────────────────────────────────────────────────────────────────────────────
+env:
+  PLATFORM: android
+  BUILD_NAME: HyperExecute-WDIO-Appium3
+  BUILD_VERSION: "1.0.0"
+  # LT_USERNAME and LT_ACCESS_KEY are injected by HyperExecute from vault
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Artifacts & Reports
+# ─────────────────────────────────────────────────────────────────────────────
+uploadArtefacts:
+  - name: allure-results
+    path:
+      - allure-results/
+  - name: wdio-logs
+    path:
+      - logs/
+      - lambdatest.log
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Post-steps: generate Allure report
+# ─────────────────────────────────────────────────────────────────────────────
+post:
+  - npx allure generate allure-results --clean -o allure-report || true
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Matrix (optional): run same tests across platforms simultaneously
+#  Uncomment to enable parallel Android + iOS execution
+# ─────────────────────────────────────────────────────────────────────────────
+# matrix:
+#   platform:
+#     - android
+#     - ios
+# env:
+#   PLATFORM: ${{ matrix.platform }}
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Job labels for HyperExecute dashboard filtering
+# ─────────────────────────────────────────────────────────────────────────────
+jobLabel:
+  - WDIO
+  - Appium3
+  - Mobile

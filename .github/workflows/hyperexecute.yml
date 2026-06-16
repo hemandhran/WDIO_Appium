@@ -1,0 +1,116 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  GitHub Actions — LambdaTest HyperExecute CI/CD Pipeline
+#
+#  Triggers:
+#    • Push / PR to main or develop
+#    • Manual dispatch with platform selection
+#
+#  Requires these GitHub Secrets:
+#    • LT_USERNAME    — LambdaTest account username
+#    • LT_ACCESS_KEY  — LambdaTest access key
+# ─────────────────────────────────────────────────────────────────────────────
+
+name: Mobile Automation — HyperExecute
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Target platform'
+        required: true
+        default: android
+        type: choice
+        options:
+          - android
+          - ios
+
+env:
+  NODE_VERSION: '20'
+  HYPEREXECUTE_CLI_VERSION: 'latest'
+  PLATFORM: ${{ github.event.inputs.platform || 'android' }}
+
+jobs:
+  # ─────────────────────────────────────────────────────────────────────────
+  #  Lint & Type-Check
+  # ─────────────────────────────────────────────────────────────────────────
+  lint-typecheck:
+    name: Lint & TypeScript Check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: TypeScript type-check (no emit)
+        run: npx tsc --noEmit
+
+  # ─────────────────────────────────────────────────────────────────────────
+  #  HyperExecute — Distributed Mobile Test Execution
+  # ─────────────────────────────────────────────────────────────────────────
+  hyperexecute:
+    name: HyperExecute — ${{ github.event.inputs.platform || 'android' }}
+    runs-on: ubuntu-latest
+    needs: lint-typecheck
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      # Download the HyperExecute CLI binary
+      - name: Download HyperExecute CLI
+        run: |
+          wget https://downloads.lambdatest.com/hyperexecute/linux/hyperexecute
+          chmod +x hyperexecute
+          echo "$(pwd)" >> $GITHUB_PATH
+
+      # Execute the YAML orchestration file
+      - name: Run HyperExecute
+        env:
+          LT_USERNAME:   ${{ secrets.LT_USERNAME }}
+          LT_ACCESS_KEY: ${{ secrets.LT_ACCESS_KEY }}
+          PLATFORM:      ${{ env.PLATFORM }}
+        run: |
+          ./hyperexecute \
+            --user $LT_USERNAME \
+            --key  $LT_ACCESS_KEY \
+            --config hyperexecute.yaml \
+            --vars "PLATFORM=$PLATFORM"
+
+      # Upload Allure results as a GitHub artifact
+      - name: Upload Allure Results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-results-${{ env.PLATFORM }}
+          path: allure-results/
+          retention-days: 14
+
+      # Optional: publish Allure report to GitHub Pages
+      # - name: Deploy Allure Report to GitHub Pages
+      #   uses: peaceiris/actions-gh-pages@v3
+      #   if: always()
+      #   with:
+      #     github_token: ${{ secrets.GITHUB_TOKEN }}
+      #     publish_dir: ./allure-report
